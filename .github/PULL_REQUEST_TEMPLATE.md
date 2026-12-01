@@ -1,34 +1,32 @@
 ## Summary of Changes
 
-Describe what this Pull Request changes and why. Include motivation, context, and links to any related issues.
+Describe what this pull request changes and why.
 
-Fixes #(issue number)
+Fixes #(issue_number)
 
 ## Type of Change
-- [ ] Bug fix (non-breaking change which fixes an issue)
-- [ ] New feature (non-breaking change which adds functionality)
-- [ ] Breaking change (fix or feature that would cause existing functionality to not work as expected)
+- [ ] Bug fix (non-breaking fix)
+- [ ] New feature (non-breaking enhancement)
+- [ ] Breaking change
 - [ ] Documentation update
-- [ ] Code style / refactoring (no functional changes)
+- [ ] Refactoring / build / CI update
 
 ## Affected Areas
+- [ ] Web client (`client/`)
+- [ ] HTTP core server (`server/core/`)
+- [ ] Electron shell / IPC (`server/electron/`)
 - [ ] Desktop UI (`server/desktop/` or `src/app/`)
-- [ ] Electron Main & IPC (`server/electron/`)
-- [ ] Local HTTP Core Server (`server/core/`)
-- [ ] Web Client (`client/`)
-- [ ] Shared Types (`shared/`)
-- [ ] Build & CI/CD (`package.json`, `.github/`)
+- [ ] Shared types (`shared/types.ts`)
+- [ ] Tests (`test/`) or Docs (`README.md`, `docs/`)
 
-## Testing Done
-Describe the tests you ran to verify your changes:
-- [ ] Built the full project successfully (`npm run build`)
-- [ ] Ran automated tests (`npm test`)
-- [ ] Verified manual file sharing and browser client streaming
-- [ ] Tested on Windows / Linux
+## Verification
+- [ ] Ran `npm run build` without errors
+- [ ] Ran `npm test` and `npm run test:integration`
+- [ ] Verified behavior in Electron and a client browser (if UI/server changed)
+- [ ] Tested on target OS: [Windows / Linux]
 
-## Contributor Checklist
-- [ ] My code adheres to the project's code style and conventions
-- [ ] I have performed a self-review of my code
-- [ ] I have commented complex or non-obvious code sections
-- [ ] I have updated relevant documentation in `docs/` or `README.md`
-- [ ] My branch is up to date with the `main` branch
+## Checklist
+- [ ] Shared interfaces updated in `shared/types.ts` (if IPC/API payloads changed)
+- [ ] Preact TSX files in `client/src/` import `h` (and `Fragment` if used) from `'preact'`
+- [ ] Filesystem paths validated via `resolveSafePath()` (if touching file access)
+- [ ] Relevant documentation in `README.md` or `docs/` updated

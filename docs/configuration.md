@@ -1,22 +1,29 @@
-# LocalShare Configuration
+# Configuration & Security Reference
 
-This document describes how LocalShare stores configuration, manages state, and enforces security boundaries.
+Reference for `localshare-config.json`, application settings, storage paths, and security invariants.
 
 ---
 
-## Configuration File (`localshare-config.json`)
+## Storage Location
 
-LocalShare stores user preferences and shared folder mappings in a JSON file named `localshare-config.json`. 
+Configuration is managed by `ConfigStore` in [`server/electron/store.ts`](../server/electron/store.ts):
 
-In development mode, this file is located in the project root directory. In packaged desktop builds, it is managed by Electron's user data directory via [`server/electron/store.ts`](../server/electron/store.ts).
+- **Inside Electron** (`process.versions.electron` present, both `npm start` and packaged builds): stored at `<userData>/localshare-config.json` via `app.getPath('userData')`:
+  - **Windows**: `%APPDATA%\localshare\localshare-config.json`
+  - **Linux**: `~/.config/localshare/localshare-config.json`
+- **Outside Electron** (standalone Node execution such as `npm test` / `npm run test:integration`): stored at `<cwd>/localshare-config.json`.
 
-### Example Configuration
+> **Note for developers/agents**: `npm run test:integration` instantiates `ConfigStore` directly outside Electron, reading and modifying `localshare-config.json` in the repository root before cleaning up test folders.
+
+---
+
+## Configuration Schema (`localshare-config.json`)
 
 ```json
 {
   "folders": [
     {
-      "id": "1732684920100-abc12",
+      "id": "f_1732684920100_abc12",
       "originalPath": "C:\\Users\\Username\\Videos\\Movies",
       "displayName": "Family Movies",
       "enabled": true,
@@ -35,43 +42,43 @@ In development mode, this file is located in the project root directory. In pack
 }
 ```
 
----
-
-## Configuration Properties
-
-### `folders` Array
-Each object in the `folders` array represents a directory registered with the local server:
+### `folders` (`SharedFolder[]`)
 
 | Field | Type | Description |
 | :--- | :--- | :--- |
-| `id` | `string` | Unique identifier generated when the folder is added. |
-| `originalPath` | `string` | Absolute file system path to the shared folder on the host. |
-| `displayName` | `string` | Human-readable alias shown to connected clients. |
-| `enabled` | `boolean` | When `false`, the folder is hidden and inaccessible to clients without being deleted from settings. |
-| `createdAt` | `number` | Unix timestamp of when the folder was registered. |
+| `id` | `string` | Generated identifier (`f_<timestamp>_<random>`). |
+| `originalPath` | `string` | Absolute directory path on the host filesystem. |
+| `displayName` | `string` | Label displayed to connected web clients. |
+| `enabled` | `boolean` | When `false`, excluded from `/api/browse` and rejected with `404` on direct access. |
+| `createdAt` | `number` | Unix epoch timestamp (ms) when registered. |
 
-### `settings` Object
+### `settings` (`ServerSettings`)
 
 | Field | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `port` | `number` | `3000` | The local TCP port the HTTP sharing server listens on. |
-| `theme` | `string` | `"dark"` | UI theme appearance (`"dark"` or `"light"`). |
-| `passwordProtection` | `boolean` | `false` | When `true`, clients must enter a password to access files. |
-| `password` | `string` | `""` | The plain text password required when password protection is active. |
-| `autoStartSharing` | `boolean` | `false` | If enabled, starts the sharing server immediately when LocalShare launches. |
-| `minimizeToTray` | `boolean` | `false` | Closes to the system tray rather than terminating the process when closing the window. |
-| `launchAtStartup` | `boolean` | `false` | Configures the desktop app to launch on OS boot. |
+| `port` | `number` | `3000` | TCP port for the HTTP server (`1024`–`65535` in desktop Preferences UI). Updating while running restarts the server on the new port. |
+| `theme` | `'dark' \| 'light' \| 'system'` | `'dark'` | Configured theme value stored in settings. |
+| `passwordProtection` | `boolean` | `false` | Requires authentication (`POST /api/auth`) before `/api/browse`, `/api/download`, or `/api/preview`. |
+| `password` | `string \| undefined` | `undefined` | Plaintext password stored in `localshare-config.json` when password protection is enabled (cleared when disabled in `SettingsModal`). |
+| `autoStartSharing` | `boolean` | `false` | Automatically starts the HTTP server on app launch. |
+| `minimizeToTray` | `boolean` | `false` | Hides window to system tray instead of closing/quitting. |
+| `launchAtStartup` | `boolean` | `false` | Calls `app.setLoginItemSettings({ openAtLogin })` when `app.isPackaged` is `true`. |
 
 ---
 
-## Security Boundaries & Access Control
+## Security & Access Control Invariants
 
-1. **Path Traversal Guard**:
-   * All requests to `/api/file` or `/api/download` pass through `isPathSafe(targetPath, allowedRoots)` in [`server/core/security.ts`](../server/core/security.ts).
-   * Paths with relative navigation attempts (e.g. `../../etc/shadow` or `..\..\Windows\System32`) are canonicalized via `path.resolve` and checked against allowed root prefixes. Unauthorized requests return `403 Forbidden`.
-
-2. **Read-Only Server Operation**:
-   * The local sharing engine does not implement write, delete, or upload endpoints by default. Clients have read-only access to browse, stream, and download.
-
-3. **Optional Password Authentication**:
-   * If `passwordProtection` is enabled, the client web app displays a password gate. The server validates incoming authorization tokens before returning directory trees or file streams.
+1. **Symlink-Aware Path Sandboxing** ([`server/core/security.ts`](../server/core/security.ts)):
+   - `resolveSafePath(folderRoot, relativePath)` blocks null bytes (`\0`), normalizes path separators, resolves absolute paths, checks lexical prefix containment (case-insensitive on Windows), and verifies `fs.promises.realpath` containment so symlinks pointing outside `folderRoot` are rejected (`403 Forbidden`).
+2. **Hidden File Filtering** ([`server/core/server.ts`](../server/core/server.ts)):
+   - Entries whose filenames start with `.` are skipped in `/api/browse`.
+3. **Read-Only Surface**:
+   - File access endpoints accept only `GET` and `HEAD`; `POST` is restricted to `/api/auth`. No file upload, write, or delete routes exist.
+4. **Authentication & Sessions**:
+   - When both `settings.passwordProtection` is `true` and `settings.password` is non-empty, requests (except `/`, `/index.html`, `/api/status`, `/api/auth`) require a valid session token via `localshare_session` (`HttpOnly; SameSite=Lax` cookie) or `Authorization: Bearer <token>`.
+   - Tokens are 32-byte cryptographically random hex values stored in memory for 24 hours; restarting the server invalidates active sessions.
+5. **HTTP Response Headers**:
+   - Every response includes `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, and `Referrer-Policy: no-referrer`.
+   - `Content-Disposition` values are sanitized via `getSafeContentDisposition` (`inline` for `/api/preview`, `attachment` for `/api/download`).
+6. **Electron Renderer Isolation** ([`server/electron/main.ts`](../server/electron/main.ts)):
+   - Renderer `webPreferences` enforce `sandbox: true`, `contextIsolation: true`, and `nodeIntegration: false`, exposing only [`shared/types.ts`](../shared/types.ts) `LocalShareAPI` via `window.localShare`.

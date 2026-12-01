@@ -1,60 +1,52 @@
-# LocalShare Web Client
+# LocalShare Web Client (`client/`)
 
-This directory contains the zero-install mobile and desktop web client served to connected browsers over the local Wi-Fi network.
-
----
-
-## Overview
-
-When a client device (phone, tablet, laptop, or smart TV) scans the host's QR code or navigates to the host IP address (e.g. `http://192.168.1.5:3000`), the host server serves this lightweight single-page application.
-
-* **Framework**: [Preact](https://preactjs.com/) 11 (lightweight React alternative)
-* **Language**: TypeScript
-* **Bundler**: [esbuild](https://esbuild.github.io/)
-* **Bundle Size**: ~51 KB (single self-contained `bundle.js`, zero external dependencies)
+Zero-install single-page web application served by `LocalSharingServer` to client browsers over the local network.
 
 ---
 
-## Directory Structure
+## Stack & Build Constraints
+
+- **Framework**: Preact 11 + `preact/hooks`
+- **Bundler**: `esbuild` (`format: iife`, minified, zero external CDN dependencies)
+- **JSX Compilation**: `npm run build:client` passes `--jsx-factory=h --jsx-fragment=Fragment` to `esbuild`, while [`tsconfig.electron.json`](../tsconfig.electron.json) uses `"jsxImportSource": "preact"`.
+  - **Rule**: Every `.tsx` file under `client/src/` using JSX must `import { h } from 'preact'` (and `Fragment` if using `<>...</>`). [`client/src/index.tsx`](src/index.tsx) also assigns `window.h` and `window.Fragment` as runtime failsafes.
+
+---
+
+## Structure
 
 ```text
 client/
-├── bundle.js                # Compiled, minified client bundle
-├── builder.ts               # Programmatic esbuild compilation helper
+├── bundle.js                # Pre-built IIFE bundle (copied to dist-electron/client/bundle.js)
+├── builder.ts               # Resolves bundle.js (or runs dynamic esbuild fallback) and returns HTML
 └── src/
-    ├── index.tsx            # Preact application entry point & root DOM mount
-    ├── App.tsx              # Main layout: search bar, filters, grid/table view
-    ├── types.ts             # Client-specific UI state types
-    ├── components/
-    │   ├── Breadcrumbs.tsx  # Nested folder breadcrumb navigation
-    │   ├── EmptyState.tsx   # Placeholder state for empty directories
-    │   ├── FileCard.tsx     # Visual card component for media and documents
-    │   ├── FileRow.tsx      # Compact table row component for list view
-    │   ├── Header.tsx       # Web client top navigation and status
-    │   ├── Icons.tsx        # File type icons (video, audio, image, archive)
-    │   ├── PasswordGate.tsx # Access authentication gate when password is set
-    │   ├── PreviewModal.tsx # In-browser preview for media, text, and images
-    │   ├── SearchFilter.tsx # Live search input and category filter pills
-    │   ├── VideoPlayer.tsx  # Custom HTML5 media player with Range scrubbing
-    │   └── VideoIcons.tsx   # Media player control icons
+    ├── index.tsx            # Mounts <App /> into #root
+    ├── App.tsx              # Root shell, PasswordGate vs explorer layout, PreviewModal
+    ├── types.ts             # Client UI types (ViewMode, SortMode, CategoryFilter, etc.)
     ├── hooks/
-    │   ├── useExplorer.ts   # Directory listing and file navigation state
-    │   └── useTheme.ts      # Client theme synchronization
+    │   ├── useExplorer.ts   # /api/browse navigation, search, category/sort state, auth token (sessionStorage)
+    │   └── useTheme.ts      # Client light/dark theme toggle
     ├── styles/
-    │   └── theme.ts         # Visual tokens and styling constants
-    └── utils/
-        └── formatters.ts    # Byte size and date formatting utilities
+    │   └── theme.ts         # Inlined CSS (THEME_CSS) embedded in HTML <style>
+    ├── utils/
+    │   └── formatters.ts    # Size/date formatting and /api/preview / /api/download URL helpers
+    └── components/          # Breadcrumbs, SearchFilter, FileCard, FileRow, PreviewModal, VideoPlayer, PasswordGate, Icons
 ```
 
 ---
 
-## Building the Client
+## Key Runtime Behaviors
 
-The client bundle is generated using `esbuild`:
+- **Authentication**: When `/api/browse` returns `401`, `useExplorer` renders `PasswordGate`, posts `{ password }` to `POST /api/auth`, stores the returned token in `sessionStorage` (`localshare_auth`), and sends `Authorization: Bearer <token>` (alongside the server-set `HttpOnly` cookie).
+- **Preferences**: View mode (`localshare_view`) and video player volume (`localshare_video_vol`) persist in browser `localStorage`.
+- **Previews**: `PreviewModal` renders images, audio, and video (`VideoPlayer` with seek, speed `0.5x`–`2x`, PiP, and local subtitle track loading), and fetches plain text content for `code` category and `.txt` files.
+
+---
+
+## Build Command
 
 ```bash
-# Run from repository root
 npm run build:client
 ```
 
-This compiles `client/src/index.tsx` into `client/bundle.js` and mirrors it into `dist-electron/client/bundle.js` for the Electron server to serve.
+Outputs `client/bundle.js` and mirrors it to `dist-electron/client/bundle.js`.

@@ -2,147 +2,136 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/Rahul0070050/localshare?color=green)](https://github.com/Rahul0070050/localshare/releases)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey.svg)](#installation)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey.svg)](docs/installation.md)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.6-blue)](https://www.typescriptlang.org/)
 [![Electron](https://img.shields.io/badge/Electron-33.2-47848F)](https://www.electronjs.org/)
 
-> Fast, private local Wi-Fi file sharing and in-browser media streaming across all your devices — zero client installation required.
+Cross-platform desktop application for local Wi-Fi file sharing and in-browser media streaming, with zero client app installation required.
 
 ---
 
-## About the Project
+## Overview
 
-**LocalShare** turns your desktop computer into a local sharing hub. Anyone connected to your local Wi-Fi network can browse shared folders, download files, and stream media directly through their standard mobile or desktop web browser. 
-
-Files transfer directly between devices over your local router at maximum local network speed, without consuming internet bandwidth or uploading data to third-party cloud servers.
+**LocalShare** runs an HTTP file server inside an Electron desktop app so any phone, tablet, TV, or computer on the same local network can browse selected directories, download files, and stream media from a standard web browser. Transfers stay on the local network without cloud uploads or external server dependencies.
 
 ---
 
 ## Screenshots
 
-| Desktop Host Dashboard | Mobile Web Client |
+| Desktop Host Dashboard | Web Client Explorer |
 | :---: | :---: |
-| ![Desktop Dashboard](public/software-ui.png) | ![Mobile Client View](public/client-view.png) |
+| ![Desktop Dashboard](public/software-ui.png) | ![Web Client View](public/client-view.png) |
 
 ---
 
 ## Key Features
 
-* **Zero-Install Client**: Any phone, tablet, or secondary PC connects instantly through a standard web browser.
-* **Instant QR Code Pairing**: Scan an on-screen QR code with your phone camera to connect in seconds.
-* **In-Browser Media Streaming**: Stream compatible video and audio formats smoothly using HTTP 206 Range seeking.
-* **Selective Folder Sharing**: Choose specific directories to share; toggle them on/off or rename display labels anytime.
-* **Directory Sandboxing**: Enforces strict path traversal defenses so clients cannot access files outside shared roots.
-* **Optional Password Protection**: Secure shared sessions with an access password on shared or public Wi-Fi networks.
-* **Live Connection Tracking**: Real-time dashboard view of active connected devices.
-* **Cross-Platform Host**: Native packages available for Windows and Linux.
+- **Zero-Install Web Client**: Browsers receive a self-contained Preact SPA (`client/bundle.js`) inlined directly by the host server.
+- **QR Code Pairing**: Generates local network URLs and QR codes (`qrcode`) for quick mobile access.
+- **HTTP Range Streaming**: Supports `206 Partial Content` byte-range seeking for browser-compatible audio and video playback.
+- **Selective Folder Control**: Share, disable, or rename folder display labels without modifying folders on disk.
+- **Path & Access Security**: Enforces symlink-aware root sandboxing (`resolveSafePath`), read-only `GET`/`HEAD` file routes, and optional password authentication.
+- **Live Device Tracking**: Monitors active client IPs, request counts, and coarse `User-Agent` device types (`mobile`, `tablet`, `desktop`).
+- **Cross-Platform Packaging**: Builds for Windows (NSIS installer, portable `.exe`) and Linux (`.AppImage`, `.deb`, `.tar.gz`).
 
 ---
 
 ## Tech Stack
 
-| Layer | Technologies |
-| :--- | :--- |
-| **Desktop Host Shell** | [Electron 33](https://www.electronjs.org/), TypeScript |
-| **Desktop GUI** | [Next.js 14](https://nextjs.org/) (Static Export), [React 18](https://react.dev/), [Tailwind CSS](https://tailwindcss.com/) |
-| **Local Server Core** | Node.js native HTTP server, RFC 7233 HTTP Range streaming |
-| **Browser Web Client** | [Preact 11](https://preactjs.com/), TypeScript, bundled via [esbuild](https://esbuild.github.io/) (~51 KB) |
-| **Packaging & CI/CD** | [electron-builder](https://www.electron.build/), GitHub Actions |
+| Layer | Technologies | Source |
+| :--- | :--- | :--- |
+| **Desktop Host** | Electron 33, TypeScript, IPC (`contextBridge`) | [`server/electron/`](server/electron/) |
+| **Desktop UI** | Next.js 14 (static export), React 18, Tailwind CSS | [`server/desktop/`](server/desktop/) & [`src/app/`](src/app/) |
+| **HTTP Core** | Node.js `http`/`fs` streams, `mime-types` | [`server/core/`](server/core/) |
+| **Web Client** | Preact 11, TypeScript, `esbuild` (`client/bundle.js`) | [`client/`](client/) |
+| **Shared Types** | Shared TypeScript contracts | [`shared/types.ts`](shared/types.ts) |
 
 ---
 
 ## Quick Start
 
 ### Prerequisites
-* [Node.js](https://nodejs.org/) (version 18.x or 20.x LTS)
-* npm (bundled with Node.js)
 
-### 1. Clone & Install
+- **Node.js** 18+ or 20 LTS and **npm** (for building from source)
+- Pre-built binaries are available on [GitHub Releases](https://github.com/Rahul0070050/localshare/releases)
+
+### Install, Build, and Run
+
 ```bash
 git clone https://github.com/Rahul0070050/localshare.git
 cd localshare
 npm install
-```
-
-### 2. Build & Launch
-```bash
-# Compile client bundle, Next.js UI, and Electron backend
 npm run build
-
-# Start the desktop application
 npm start
 ```
 
-### 3. Package Binaries (Optional)
-```bash
-# Package for Windows (.exe installer)
-npm run dist:win
+### Run Tests
 
-# Package for Linux (.tar.gz archive)
-npm run dist:linux:tar
+`npm test` executes compiled JavaScript under `dist-electron/`, so run `npm run build` before testing:
+
+```bash
+npm test
+npm run test:integration
 ```
 
-For detailed platform prerequisites, packaging guides, and troubleshooting, see [docs/installation.md](docs/installation.md).
+---
+
+## Usage
+
+1. Launch **LocalShare** (`npm start` or an installed binary).
+2. Click **Add Folder** to register one or more local directories.
+3. Click **Start Sharing** to bind the HTTP server (default port `3000`).
+4. Open the displayed local URL or scan the QR code from another device on the same Wi-Fi network.
 
 ---
 
-## Basic Usage
-
-1. Launch **LocalShare** on your computer.
-2. Click **Add Folder** to select one or more directories you wish to share.
-3. Click **Start Sharing** to activate the local HTTP server.
-4. Scan the on-screen **QR code** on your smartphone or open the displayed URL (e.g. `http://192.168.1.5:3000`) in any browser on the same Wi-Fi.
-5. Browse folders, download files, or stream videos directly in the browser.
-
----
-
-## Project Structure Overview
+## Project Structure
 
 ```text
 localshare/
-├── client/           # Preact web client served to connected browsers (~51 KB)
+├── client/           # Preact web client + esbuild compiler wrapper
 ├── server/
-│   ├── core/         # Node.js HTTP server, Range streaming, security, device tracker
-│   ├── desktop/      # Next.js 14 host management dashboard
-│   └── electron/     # Electron main process, preload script, IPC bridge, store
-├── shared/           # Single-source-of-truth TypeScript types
-├── test/             # Server and integration test suites
-├── docs/             # In-depth architectural, installation, and configuration docs
-└── package.json      # Dependencies, scripts, and build manifests
+│   ├── core/         # Node.js HTTP server, security guards, visitor tracker
+│   ├── desktop/      # Next.js 14 desktop dashboard UI
+│   └── electron/     # Electron main process, app:// protocol, preload, IPC, config store, tray
+├── src/app/          # Next.js App Router entry re-exporting server/desktop/app
+├── shared/           # Cross-tier TypeScript interfaces (window.localShare, models)
+├── scripts/          # Build utilities (process cleanup before packaging)
+├── test/             # Server unit and integration test suites
+└── docs/             # Architecture, installation, and configuration docs
 ```
 
-For an in-depth breakdown of system components, read [docs/architecture.md](docs/architecture.md).
+---
+
+## Documentation Index
+
+Read the specific guide that matches your task:
+
+- **Architecture, IPC contracts, HTTP endpoints, and agent conventions**: [`docs/architecture.md`](docs/architecture.md)
+- **Installation, dev-mode workflow, packaging, and troubleshooting**: [`docs/installation.md`](docs/installation.md)
+- **Configuration schema, storage paths, and security boundaries**: [`docs/configuration.md`](docs/configuration.md)
+- **Web client structure and JSX/esbuild constraints**: [`client/README.md`](client/README.md)
+- **Server tiers, TypeScript configs, and preload bridge**: [`server/README.md`](server/README.md)
+- **Contributor workflow, coding conventions, and PR checklist**: [`CONTRIBUTING.md`](CONTRIBUTING.md)
 
 ---
 
-## Documentation
+## Contributing & Community
 
-* [Installation & Troubleshooting Guide](docs/installation.md)
-* [System Architecture](docs/architecture.md)
-* [Configuration & Security Options](docs/configuration.md)
-* [Web Client Overview](client/README.md)
-* [Server Tiers Overview](server/README.md)
-
----
-
-## Contributing
-
-Contributions make the open-source community thrive! We welcome bug fixes, documentation improvements, UI enhancements, and feature proposals.
-
-Please review our [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) before submitting a Pull Request.
+Contributions are welcome. Review [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) before opening a pull request. For security issues, see [`SECURITY.md`](SECURITY.md).
 
 ---
 
 ## License
 
-This project is licensed under the **MIT License** — see the [LICENSE](LICENSE) file for details.
+Licensed under the [MIT License](LICENSE).
 
 ---
 
 ## Author & Support
 
-* **Author**: Rahul O R
-* **GitHub**: [@Rahul0070050](https://github.com/Rahul0070050)
-* **LinkedIn**: [Rahul O R](https://www.linkedin.com/in/rahul-or/)
-* **Email**: [contact@localshare.app](mailto:contact@localshare.app)
-* **Bug Reports**: [Open a GitHub Issue](https://github.com/Rahul0070050/localshare/issues)
+- **Author**: Rahul O R
+- **GitHub**: [@Rahul0070050](https://github.com/Rahul0070050)
+- **LinkedIn**: [Rahul O R](https://www.linkedin.com/in/rahul-or/)
+- **Email**: [contact@localshare.app](mailto:contact@localshare.app)
+- **Issues**: [GitHub Issues](https://github.com/Rahul0070050/localshare/issues)

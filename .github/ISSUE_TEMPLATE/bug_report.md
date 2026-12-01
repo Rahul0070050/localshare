@@ -1,32 +1,31 @@
 ---
 name: Bug report
-about: Create a report to help us fix a bug in LocalShare
+about: Report a reproducible defect in LocalShare
 title: '[BUG] '
 labels: 'bug'
 assignees: ''
 ---
 
-## Describe the Bug
-A clear and concise description of what the bug is.
+## Summary
+A clear, concise description of the bug.
 
 ## Steps to Reproduce
-1. Start LocalShare on host machine.
-2. Add folder '...'
-3. Connect from client device at URL '...'
-4. Click on '...'
-5. See error
+1. Start LocalShare on the host machine.
+2. Add/enable folder `...` (note any non-default settings such as port or password protection).
+3. Open the sharing URL from a client device/browser.
+4. Perform action `...` and observe the failure.
 
 ## Expected Behavior
-A clear and concise description of what you expected to happen.
+What should happen instead.
 
-## Screenshots or Logs
-If applicable, add screenshots or console output from the terminal or browser developer tools.
+## Logs / Screenshots
+Paste terminal logs, Electron DevTools (`F12`) errors, or client browser console output.
 
-## Environment Details
-- **Host OS**: [e.g. Windows 11 23H2 / Ubuntu 24.04]
-- **Client OS & Browser**: [e.g. iOS 17 Safari / Android 14 Chrome / Windows 10 Firefox]
-- **LocalShare Version**: [e.g. 1.0.0]
-- **Node.js Version** (if building from source): [e.g. 20.10.0]
+## Environment
+- **Host OS**: [e.g., Windows 11 23H2 / Ubuntu 24.04]
+- **Client OS & Browser**: [e.g., iOS 17 Safari / Android 14 Chrome]
+- **LocalShare Version / Install Type**: [e.g., v1.0.0 Installer / Portable / Source]
+- **Node.js Version** (if running from source): [e.g., 20.x]
 
 ## Additional Context
-Add any other context about the problem here (e.g., Wi-Fi network isolation, firewall configurations, file types).
+Include network setup (e.g., VPN, WSL/Docker adapters, firewall rules) or affected file extensions.
