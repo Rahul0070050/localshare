@@ -103,7 +103,13 @@ export function PreviewModal({ item, onClose }: PreviewModalProps) {
           )}
 
           {item.category === 'video' && (
-            <VideoPlayer src={previewUrl} title={item.name} onClose={onClose} />
+            <VideoPlayer
+              src={previewUrl}
+              title={item.name}
+              folderId={item.folderId}
+              relativePath={item.relativePath}
+              onClose={onClose}
+            />
           )}
 
           {item.category === 'audio' && (

@@ -1376,6 +1376,51 @@ body {
   font-size: 0.75rem;
 }
 
+.vp-track-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+  padding-right: 0.5rem;
+}
+
+.vp-track-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vp-track-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.68rem;
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+}
+
+.vp-track-badge {
+  background: rgba(255, 255, 255, 0.1);
+  color: #cbd5e1;
+  padding: 0.05rem 0.3rem;
+  border-radius: 3px;
+  font-size: 0.62rem;
+  font-weight: 600;
+}
+
+.vp-track-badge.transcode {
+  background: rgba(59, 130, 246, 0.2);
+  color: #93c5fd;
+}
+
+.vp-settings-empty {
+  padding: 0.75rem 1rem;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
 .vp-settings-upload-btn {
   margin: 0.5rem 0.85rem 0.25rem;
   padding: 0.55rem;

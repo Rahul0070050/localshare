@@ -61,3 +61,17 @@ export function getPreviewUrl(item: { folderId: string; relativePath: string }):
 export function getDownloadUrl(item: { folderId: string; relativePath: string }): string {
   return `/api/download?folder=${encodeURIComponent(item.folderId)}&path=${encodeURIComponent(item.relativePath)}`;
 }
+
+export function getMediaTracksUrl(folderId: string, relativePath: string): string {
+  return `/api/media/tracks?folder=${encodeURIComponent(folderId)}&path=${encodeURIComponent(relativePath)}`;
+}
+
+export function getMediaAudioUrl(
+  folderId: string,
+  relativePath: string,
+  trackIndex: number,
+  startSeconds = 0
+): string {
+  const start = Math.max(0, Number.isFinite(startSeconds) ? startSeconds : 0);
+  return `/api/media/audio?folder=${encodeURIComponent(folderId)}&path=${encodeURIComponent(relativePath)}&track=${trackIndex}&start=${start.toFixed(3)}`;
+}

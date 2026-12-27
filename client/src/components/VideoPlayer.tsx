@@ -15,13 +15,31 @@ import {
   SettingsIcon,
   InfoIcon,
   CheckIcon,
+  AudioTrackIcon,
 } from './VideoIcons';
+import { AudioTrackInfo, MediaTracksResponse } from '../types';
+import { getMediaTracksUrl, getMediaAudioUrl } from '../utils/formatters';
 
 interface VideoPlayerProps {
   src: string;
   title: string;
+  folderId?: string;
+  relativePath?: string;
   poster?: string;
   onClose?: () => void;
+}
+
+interface NativeAudioTrack {
+  id: string;
+  kind: string;
+  label: string;
+  language: string;
+  enabled: boolean;
+}
+
+interface NativeAudioTrackList {
+  length: number;
+  [index: number]: NativeAudioTrack;
 }
 
 interface SubtitleTrack {
@@ -32,12 +50,21 @@ interface SubtitleTrack {
 
 const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 
-export function VideoPlayer({ src, title, poster }: VideoPlayerProps) {
+export function VideoPlayer({ src, title, folderId, relativePath, poster }: VideoPlayerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const audioRef = useRef<HTMLAudioElement>(null);
   const seekTrackRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const hideTimerRef = useRef<number | null>(null);
+  const audioOffsetRef = useRef<number>(0);
+  const audioLoadSeqRef = useRef<number>(0);
+  const audioWaitingResumeRef = useRef<boolean>(false);
+  const dragSeekTargetRef = useRef<number | null>(null);
+  const volumeRef = useRef<number>(1);
+  const isMutedRef = useRef<boolean>(false);
+  const playbackRateRef = useRef<number>(1);
+  const audioModeRef = useRef<'native' | 'stream'>('native');
 
   // Playback state
   const [isPlaying, setIsPlaying] = useState(false);
@@ -69,12 +96,53 @@ export function VideoPlayer({ src, title, poster }: VideoPlayerProps) {
   const [activeSubtitle, setActiveSubtitle] = useState<string>('off');
   const [subtitleSize, setSubtitleSize] = useState<'small' | 'medium' | 'large'>('medium');
 
+  // Audio tracks
+  const [audioTracks, setAudioTracks] = useState<AudioTrackInfo[]>([]);
+  const [audioSource, setAudioSource] = useState<'none' | 'server' | 'native-api'>('none');
+  const [audioMode, setAudioMode] = useState<'native' | 'stream'>('native');
+  const [activeAudioIndex, setActiveAudioIndex] = useState<number>(0);
+  const [isAudioSwitching, setIsAudioSwitching] = useState<boolean>(false);
+  const [audioProbeAvailable, setAudioProbeAvailable] = useState<boolean>(true);
+
   // Video resolution metadata
   const [meta, setMeta] = useState<{ width: number; height: number; quality: string; ratio: string } | null>(null);
 
   // Settings popover
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<'main' | 'speed' | 'subtitles' | 'info' | 'shortcuts'>('main');
+  const [settingsTab, setSettingsTab] = useState<'main' | 'speed' | 'audio' | 'subtitles' | 'info' | 'shortcuts'>('main');
+
+  // Derive folder/path either from explicit props or preview URL query params
+  const mediaTarget = useMemo(() => {
+    if (folderId && relativePath) {
+      return { folderId, relativePath };
+    }
+    try {
+      const parsed = new URL(src, window.location.origin);
+      const f = parsed.searchParams.get('folder');
+      const p = parsed.searchParams.get('path');
+      if (f && p) return { folderId: f, relativePath: p };
+    } catch {
+      // ignore invalid URL
+    }
+    return null;
+  }, [src, folderId, relativePath]);
+
+  // Keep refs synchronized for event handlers
+  useEffect(() => {
+    volumeRef.current = volume;
+  }, [volume]);
+
+  useEffect(() => {
+    isMutedRef.current = isMuted;
+  }, [isMuted]);
+
+  useEffect(() => {
+    playbackRateRef.current = playbackRate;
+  }, [playbackRate]);
+
+  useEffect(() => {
+    audioModeRef.current = audioMode;
+  }, [audioMode]);
 
   // Check PiP capability on mount
   useEffect(() => {
@@ -116,21 +184,248 @@ export function VideoPlayer({ src, title, poster }: VideoPlayerProps) {
     }, 500);
   }, []);
 
+  // Stop and detach the alternate audio stream element
+  const stopAudioStream = useCallback(() => {
+    audioLoadSeqRef.current += 1;
+    audioWaitingResumeRef.current = false;
+    const audio = audioRef.current;
+    if (audio) {
+      audio.oncanplay = null;
+      audio.onerror = null;
+      audio.onwaiting = null;
+      audio.onplaying = null;
+      audio.pause();
+      if (audio.getAttribute('src')) {
+        audio.removeAttribute('src');
+        audio.load();
+      }
+    }
+    setIsAudioSwitching(false);
+  }, []);
+
+  // Load and synchronize a server-streamed audio track starting at a given time
+  const startAudioStream = useCallback(
+    (trackIndex: number, startSeconds: number, shouldPlay: boolean, toastOnReady?: string) => {
+      const video = videoRef.current;
+      const audio = audioRef.current;
+      if (!video || !audio || !mediaTarget) return;
+
+      const seq = ++audioLoadSeqRef.current;
+      const safeStart = Math.max(0, Number.isFinite(startSeconds) ? startSeconds : 0);
+
+      audioOffsetRef.current = safeStart;
+      audioWaitingResumeRef.current = false;
+      setIsAudioSwitching(true);
+
+      // Keep <video> muted while alternate audio element plays
+      video.muted = true;
+      if (shouldPlay && !video.paused) {
+        video.pause();
+      }
+
+      audio.oncanplay = () => {
+        if (seq !== audioLoadSeqRef.current) return;
+        audio.oncanplay = null;
+        audio.volume = volumeRef.current;
+        audio.muted = isMutedRef.current;
+        audio.playbackRate = playbackRateRef.current;
+        setIsAudioSwitching(false);
+
+        if (shouldPlay) {
+          video.currentTime = safeStart;
+          audio.play().catch(() => {});
+          video.play().catch(() => {});
+          setIsPlaying(true);
+        }
+        if (toastOnReady) {
+          triggerToast(toastOnReady);
+        }
+      };
+
+      audio.onerror = () => {
+        if (seq !== audioLoadSeqRef.current) return;
+        audio.onerror = null;
+        audio.oncanplay = null;
+        audio.onwaiting = null;
+        audio.onplaying = null;
+        setIsAudioSwitching(false);
+        setAudioMode('native');
+        audioModeRef.current = 'native';
+        setActiveAudioIndex(0);
+        video.muted = isMutedRef.current;
+        video.volume = volumeRef.current;
+        if (shouldPlay) {
+          video.play().catch(() => {});
+          setIsPlaying(true);
+        }
+        triggerToast('Failed to switch audio track');
+      };
+
+      audio.onwaiting = () => {
+        if (seq !== audioLoadSeqRef.current) return;
+        if (audioModeRef.current === 'stream' && !video.paused) {
+          audioWaitingResumeRef.current = true;
+          video.pause();
+        }
+      };
+
+      audio.onplaying = () => {
+        if (seq !== audioLoadSeqRef.current) return;
+        if (audioWaitingResumeRef.current) {
+          audioWaitingResumeRef.current = false;
+          video.play().catch(() => {});
+        }
+      };
+
+      audio.pause();
+      audio.src = getMediaAudioUrl(mediaTarget.folderId, mediaTarget.relativePath, trackIndex, safeStart);
+      audio.load();
+    },
+    [mediaTarget, triggerToast]
+  );
+
+  // Switch active audio track (native API or server-backed stream)
+  const selectAudioTrack = useCallback(
+    (trackIndex: number) => {
+      const video = videoRef.current;
+      if (!video) return;
+
+      const track = audioTracks.find((t) => t.audioIndex === trackIndex);
+      if (!track) return;
+
+      if (audioSource === 'native-api') {
+        const nativeTracks = (video as HTMLVideoElement & { audioTracks?: NativeAudioTrackList }).audioTracks;
+        if (nativeTracks && nativeTracks.length > 0) {
+          for (let i = 0; i < nativeTracks.length; i++) {
+            nativeTracks[i].enabled = i === trackIndex;
+          }
+          setActiveAudioIndex(trackIndex);
+          triggerToast(`Audio: ${track.label}`);
+        }
+        return;
+      }
+
+      if (!mediaTarget) return;
+
+      const currentPos = video.currentTime || 0;
+      const wasPlaying = !video.paused;
+
+      setActiveAudioIndex(trackIndex);
+
+      // Returning to track 0 when browser supports its codec natively uses zero transcoding
+      if (trackIndex === 0 && track.browserCompatible) {
+        stopAudioStream();
+        setAudioMode('native');
+        audioModeRef.current = 'native';
+        video.muted = isMutedRef.current;
+        video.volume = volumeRef.current;
+        triggerToast(`Audio: ${track.label}`);
+        return;
+      }
+
+      setAudioMode('stream');
+      audioModeRef.current = 'stream';
+      triggerToast(`Switching audio: ${track.label}…`);
+      startAudioStream(trackIndex, currentPos, wasPlaying, `Audio: ${track.label}`);
+    },
+    [audioTracks, audioSource, mediaTarget, stopAudioStream, startAudioStream, triggerToast]
+  );
+
+  const cycleAudioTrack = useCallback(() => {
+    if (audioTracks.length <= 1) {
+      triggerToast(audioTracks.length === 1 ? `Only 1 audio track (${audioTracks[0].label})` : 'No alternate audio tracks');
+      return;
+    }
+    const currentIdx = audioTracks.findIndex((t) => t.audioIndex === activeAudioIndex);
+    const nextTrack = audioTracks[(currentIdx + 1) % audioTracks.length];
+    selectAudioTrack(nextTrack.audioIndex);
+  }, [audioTracks, activeAudioIndex, selectAudioTrack, triggerToast]);
+
+  // Reset & probe audio tracks when video source changes
+  useEffect(() => {
+    stopAudioStream();
+    setAudioTracks([]);
+    setAudioSource('none');
+    setAudioMode('native');
+    audioModeRef.current = 'native';
+    setActiveAudioIndex(0);
+    setAudioProbeAvailable(true);
+
+    if (!mediaTarget) return;
+
+    const controller = new AbortController();
+    fetch(getMediaTracksUrl(mediaTarget.folderId, mediaTarget.relativePath), {
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: MediaTracksResponse | null) => {
+        if (!data || controller.signal.aborted) return;
+        setAudioProbeAvailable(data.available);
+        if (Array.isArray(data.tracks) && data.tracks.length > 0) {
+          setAudioTracks(data.tracks);
+          setAudioSource('server');
+          setActiveAudioIndex(data.tracks[0].audioIndex);
+        }
+      })
+      .catch(() => {
+        // Ignore abort / network errors; native audioTracks fallback may still work
+      });
+
+    return () => {
+      controller.abort();
+      stopAudioStream();
+    };
+  }, [mediaTarget, stopAudioStream]);
+
+  // Sync volume & mute to whichever element owns audio output
+  useEffect(() => {
+    const video = videoRef.current;
+    const audio = audioRef.current;
+    if (!video) return;
+
+    if (audioMode === 'stream') {
+      video.muted = true;
+      if (audio) {
+        audio.volume = volume;
+        audio.muted = isMuted;
+      }
+    } else {
+      video.volume = volume;
+      video.muted = isMuted;
+    }
+  }, [volume, isMuted, audioMode]);
+
   // Toggle play / pause
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
+    const audio = audioRef.current;
     if (!video) return;
 
     if (video.paused) {
-      video.play().catch(() => {});
-      setIsPlaying(true);
+      if (audioModeRef.current === 'stream' && audio && audio.getAttribute('src')) {
+        if (isAudioSwitching) return;
+        const expected = video.currentTime - audioOffsetRef.current;
+        if (expected < 0 || Math.abs(audio.currentTime - expected) > 1.2) {
+          startAudioStream(activeAudioIndex, video.currentTime, true);
+        } else {
+          video.play().catch(() => {});
+          audio.play().catch(() => {});
+          setIsPlaying(true);
+        }
+      } else {
+        video.play().catch(() => {});
+        setIsPlaying(true);
+      }
       triggerCenterAnim('play');
     } else {
       video.pause();
+      if (audioModeRef.current === 'stream' && audio) {
+        audio.pause();
+      }
       setIsPlaying(false);
       triggerCenterAnim('pause');
     }
-  }, [triggerCenterAnim]);
+  }, [triggerCenterAnim, isAudioSwitching, startAudioStream, activeAudioIndex]);
 
   // Skip time forward / backward
   const skip = useCallback(
@@ -143,18 +438,31 @@ export function VideoPlayer({ src, title, poster }: VideoPlayerProps) {
       setCurrentTime(target);
       triggerCenterAnim(seconds > 0 ? '+10' : '-10');
       triggerToast(`${seconds > 0 ? '+10s' : '-10s'} (${formatTime(target)})`);
+
+      if (audioModeRef.current === 'stream') {
+        startAudioStream(activeAudioIndex, target, !video.paused);
+      }
     },
-    [duration, formatTime, triggerCenterAnim, triggerToast]
+    [duration, formatTime, triggerCenterAnim, triggerToast, startAudioStream, activeAudioIndex]
   );
 
   // Volume & Mute
   const changeVolume = useCallback((newVol: number) => {
     const video = videoRef.current;
+    const audio = audioRef.current;
     if (!video) return;
 
     const clamped = Math.max(0, Math.min(1, newVol));
-    video.volume = clamped;
-    video.muted = clamped === 0;
+    if (audioModeRef.current === 'stream') {
+      video.muted = true;
+      if (audio) {
+        audio.volume = clamped;
+        audio.muted = clamped === 0;
+      }
+    } else {
+      video.volume = clamped;
+      video.muted = clamped === 0;
+    }
     setVolume(clamped);
     setIsMuted(clamped === 0);
     localStorage.setItem('localshare_video_vol', clamped.toString());
@@ -162,17 +470,29 @@ export function VideoPlayer({ src, title, poster }: VideoPlayerProps) {
 
   const toggleMute = useCallback(() => {
     const video = videoRef.current;
+    const audio = audioRef.current;
     if (!video) return;
 
     if (isMuted || volume === 0) {
       const restore = volume === 0 ? 0.7 : volume;
-      video.muted = false;
-      video.volume = restore;
+      if (audioModeRef.current === 'stream') {
+        video.muted = true;
+        if (audio) {
+          audio.muted = false;
+          audio.volume = restore;
+        }
+      } else {
+        video.muted = false;
+        video.volume = restore;
+      }
       setIsMuted(false);
       setVolume(restore);
       triggerToast(`Volume: ${Math.round(restore * 100)}%`);
     } else {
       video.muted = true;
+      if (audio) {
+        audio.muted = true;
+      }
       setIsMuted(true);
       triggerToast('Muted');
     }
@@ -181,9 +501,13 @@ export function VideoPlayer({ src, title, poster }: VideoPlayerProps) {
   // Playback Rate
   const changePlaybackRate = useCallback((rate: number) => {
     const video = videoRef.current;
+    const audio = audioRef.current;
     if (!video) return;
 
     video.playbackRate = rate;
+    if (audio) {
+      audio.playbackRate = rate;
+    }
     setPlaybackRate(rate);
     triggerToast(`Speed: ${rate}x`);
   }, [triggerToast]);
@@ -250,6 +574,35 @@ export function VideoPlayer({ src, title, poster }: VideoPlayerProps) {
       if (video.buffered.length > 0) {
         setBufferedEnd(video.buffered.end(video.buffered.length - 1));
       }
+
+      // Keep alternate streamed audio synchronized with video
+      const audio = audioRef.current;
+      if (
+        audioModeRef.current === 'stream' &&
+        audio &&
+        !isDraggingSeek &&
+        !isAudioSwitching &&
+        !video.paused &&
+        !audio.paused &&
+        audio.readyState >= 2
+      ) {
+        const expectedAudioTime = video.currentTime - audioOffsetRef.current;
+        const drift = audio.currentTime - expectedAudioTime;
+        if (Math.abs(drift) > 0.4 && expectedAudioTime >= 0) {
+          let isBuffered = false;
+          for (let i = 0; i < audio.buffered.length; i++) {
+            if (expectedAudioTime >= audio.buffered.start(i) && expectedAudioTime <= audio.buffered.end(i)) {
+              isBuffered = true;
+              break;
+            }
+          }
+          if (isBuffered) {
+            audio.currentTime = expectedAudioTime;
+          } else if (Math.abs(drift) > 1.5) {
+            startAudioStream(activeAudioIndex, video.currentTime, true);
+          }
+        }
+      }
     };
 
     const onLoadedMetadata = () => {
@@ -265,26 +618,93 @@ export function VideoPlayer({ src, title, poster }: VideoPlayerProps) {
 
       const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
       const divisor = gcd(w, h);
-      const ratio = `${w / divisor}:${h / divisor}`;
+      const ratio = divisor > 0 ? `${w / divisor}:${h / divisor}` : '—';
 
       setMeta({ width: w, height: h, quality: q, ratio });
+
+      // Detect native HTMLVideoElement.audioTracks (e.g. Safari) as fallback if server probe found none
+      const nativeTracks = (video as HTMLVideoElement & { audioTracks?: NativeAudioTrackList }).audioTracks;
+      if (nativeTracks && nativeTracks.length > 1) {
+        setAudioTracks((prev) => {
+          if (prev.length > 1) return prev;
+          const mapped: AudioTrackInfo[] = [];
+          let enabledIdx = 0;
+          for (let i = 0; i < nativeTracks.length; i++) {
+            const nt = nativeTracks[i];
+            if (nt.enabled) enabledIdx = i;
+            mapped.push({
+              audioIndex: i,
+              streamIndex: i,
+              label: nt.label || (nt.language ? nt.language.toUpperCase() : `Track ${i + 1}`),
+              language: nt.language || undefined,
+              codec: 'native',
+              channels: 0,
+              isDefault: nt.enabled,
+              browserCompatible: true,
+            });
+          }
+          setAudioSource('native-api');
+          setActiveAudioIndex(enabledIdx);
+          return mapped;
+        });
+      }
     };
 
-    const onPlay = () => setIsPlaying(true);
-    const onPause = () => setIsPlaying(false);
+    const onPlay = () => {
+      setIsPlaying(true);
+      const audio = audioRef.current;
+      if (audioModeRef.current === 'stream' && audio && !isAudioSwitching && audio.paused && audio.getAttribute('src')) {
+        audio.play().catch(() => {});
+      }
+    };
+
+    const onPause = () => {
+      setIsPlaying(false);
+      const audio = audioRef.current;
+      if (audioModeRef.current === 'stream' && audio && !audio.paused) {
+        audio.pause();
+      }
+    };
+
+    const onWaiting = () => {
+      const audio = audioRef.current;
+      if (audioModeRef.current === 'stream' && audio && !audio.paused) {
+        audio.pause();
+      }
+    };
+
+    const onPlaying = () => {
+      const audio = audioRef.current;
+      if (audioModeRef.current === 'stream' && audio && !isAudioSwitching && audio.paused && audio.getAttribute('src')) {
+        audio.play().catch(() => {});
+      }
+    };
+
+    const onEnded = () => {
+      const audio = audioRef.current;
+      if (audioModeRef.current === 'stream' && audio) {
+        audio.pause();
+      }
+    };
 
     video.addEventListener('timeupdate', onTimeUpdate);
     video.addEventListener('loadedmetadata', onLoadedMetadata);
     video.addEventListener('play', onPlay);
     video.addEventListener('pause', onPause);
+    video.addEventListener('waiting', onWaiting);
+    video.addEventListener('playing', onPlaying);
+    video.addEventListener('ended', onEnded);
 
     return () => {
       video.removeEventListener('timeupdate', onTimeUpdate);
       video.removeEventListener('loadedmetadata', onLoadedMetadata);
       video.removeEventListener('play', onPlay);
       video.removeEventListener('pause', onPause);
+      video.removeEventListener('waiting', onWaiting);
+      video.removeEventListener('playing', onPlaying);
+      video.removeEventListener('ended', onEnded);
     };
-  }, [isDraggingSeek]);
+  }, [isDraggingSeek, isAudioSwitching, activeAudioIndex, startAudioStream]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -334,6 +754,10 @@ export function VideoPlayer({ src, title, poster }: VideoPlayerProps) {
           e.preventDefault();
           toggleSubtitles();
           break;
+        case 'a':
+          e.preventDefault();
+          cycleAudioTrack();
+          break;
         case '>':
           e.preventDefault();
           {
@@ -364,6 +788,7 @@ export function VideoPlayer({ src, title, poster }: VideoPlayerProps) {
     playbackRate,
     volume,
     changePlaybackRate,
+    cycleAudioTrack,
     resetHideTimer,
   ]);
 
@@ -456,19 +881,50 @@ export function VideoPlayer({ src, title, poster }: VideoPlayerProps) {
   const handleSeekStart = useCallback(
     (e: MouseEvent) => {
       setIsDraggingSeek(true);
-      handleSeekMove(e);
+      const computeTime = (ev: MouseEvent) => {
+        const track = seekTrackRef.current;
+        if (!track || !duration) return null;
+        const rect = track.getBoundingClientRect();
+        const offsetX = Math.max(0, Math.min(ev.clientX - rect.left, rect.width));
+        const time = (offsetX / rect.width) * duration;
+        setHoverTime(time);
+        setHoverX(offsetX);
+        return time;
+      };
 
-      const onMove = (ev: MouseEvent) => handleSeekMove(ev);
+      const initialTime = computeTime(e);
+      if (initialTime !== null && videoRef.current) {
+        dragSeekTargetRef.current = initialTime;
+        videoRef.current.currentTime = initialTime;
+        setCurrentTime(initialTime);
+      }
+
+      const onMove = (ev: MouseEvent) => {
+        const time = computeTime(ev);
+        if (time !== null && videoRef.current) {
+          dragSeekTargetRef.current = time;
+          videoRef.current.currentTime = time;
+          setCurrentTime(time);
+        }
+      };
       const onUp = () => {
         setIsDraggingSeek(false);
+        const finalTarget = dragSeekTargetRef.current;
+        dragSeekTargetRef.current = null;
         window.removeEventListener('mousemove', onMove);
         window.removeEventListener('mouseup', onUp);
+
+        if (finalTarget !== null && audioModeRef.current === 'stream' && videoRef.current) {
+          startAudioStream(activeAudioIndex, finalTarget, !videoRef.current.paused);
+        }
       };
       window.addEventListener('mousemove', onMove);
       window.addEventListener('mouseup', onUp);
     },
-    [handleSeekMove]
+    [duration, startAudioStream, activeAudioIndex]
   );
+
+  const activeAudioTrack = audioTracks.find((t) => t.audioIndex === activeAudioIndex) || audioTracks[0];
 
   const seekProgressPercent = duration > 0 ? (currentTime / duration) * 100 : 0;
   const bufferedPercent = duration > 0 ? (bufferedEnd / duration) * 100 : 0;
@@ -505,6 +961,9 @@ export function VideoPlayer({ src, title, poster }: VideoPlayerProps) {
         onClick={togglePlay}
         onDblClick={toggleFullscreen}
       />
+
+      {/* Hidden Audio Element for Switched/Transcoded Audio Tracks */}
+      <audio ref={audioRef} preload="none" style={{ display: 'none' }} />
 
       {/* Center Action Feedback Ripple */}
       {centerAnimation && (
@@ -545,6 +1004,7 @@ export function VideoPlayer({ src, title, poster }: VideoPlayerProps) {
             <span class="vp-settings-title">
               {settingsTab === 'main' && 'Playback Settings'}
               {settingsTab === 'speed' && 'Playback Speed'}
+              {settingsTab === 'audio' && 'Audio Track'}
               {settingsTab === 'subtitles' && 'Subtitles'}
               {settingsTab === 'info' && 'Video Information'}
               {settingsTab === 'shortcuts' && 'Keyboard Shortcuts'}
@@ -557,6 +1017,13 @@ export function VideoPlayer({ src, title, poster }: VideoPlayerProps) {
                 <button class="vp-settings-row" onClick={() => setSettingsTab('speed')}>
                   <span>Speed</span>
                   <span class="vp-settings-val">{playbackRate === 1 ? 'Normal' : `${playbackRate}x`} →</span>
+                </button>
+
+                <button class="vp-settings-row" onClick={() => setSettingsTab('audio')}>
+                  <span>Audio Track</span>
+                  <span class="vp-settings-val">
+                    {activeAudioTrack ? activeAudioTrack.label : 'Default'} →
+                  </span>
                 </button>
 
                 <button class="vp-settings-row" onClick={() => setSettingsTab('subtitles')}>
@@ -593,6 +1060,45 @@ export function VideoPlayer({ src, title, poster }: VideoPlayerProps) {
                     {playbackRate === rate && <CheckIcon size={16} />}
                   </button>
                 ))}
+              </div>
+            )}
+
+            {settingsTab === 'audio' && (
+              <div class="vp-settings-list">
+                {audioTracks.length === 0 ? (
+                  <div class="vp-settings-empty">
+                    {audioProbeAvailable
+                      ? 'No selectable audio tracks detected for this video.'
+                      : 'Install ffmpeg/ffprobe on the host to enable multi-track audio switching.'}
+                  </div>
+                ) : (
+                  audioTracks.map((track) => {
+                    const isActive = track.audioIndex === activeAudioIndex;
+                    return (
+                      <button
+                        key={track.audioIndex}
+                        class={`vp-settings-row ${isActive ? 'active' : ''}`}
+                        onClick={() => {
+                          selectAudioTrack(track.audioIndex);
+                          setIsSettingsOpen(false);
+                        }}
+                      >
+                        <span class="vp-track-info">
+                          <span class="vp-track-label">{track.label}</span>
+                          <span class="vp-track-meta">
+                            <span>{track.codec}</span>
+                            {track.channelLayout && <span>· {track.channelLayout}</span>}
+                            {track.isDefault && <span class="vp-track-badge">Default</span>}
+                            {!track.browserCompatible && (
+                              <span class="vp-track-badge transcode">Transcode</span>
+                            )}
+                          </span>
+                        </span>
+                        {isActive && <CheckIcon size={16} />}
+                      </button>
+                    );
+                  })
+                )}
               </div>
             )}
 
@@ -683,6 +1189,7 @@ export function VideoPlayer({ src, title, poster }: VideoPlayerProps) {
                 <div class="vp-sc-row"><kbd>M</kbd> <span>Mute Toggle</span></div>
                 <div class="vp-sc-row"><kbd>F</kbd> <span>Fullscreen</span></div>
                 <div class="vp-sc-row"><kbd>P</kbd> <span>Picture-in-Picture</span></div>
+                <div class="vp-sc-row"><kbd>A</kbd> <span>Switch Audio Track</span></div>
                 <div class="vp-sc-row"><kbd>C</kbd> <span>Subtitles Toggle</span></div>
                 <div class="vp-sc-row"><kbd>&lt;</kbd> / <kbd>&gt;</kbd> <span>Playback Speed</span></div>
               </div>
@@ -778,6 +1285,24 @@ export function VideoPlayer({ src, title, poster }: VideoPlayerProps) {
             >
               <span>{playbackRate}x</span>
             </button>
+
+            {/* Audio Track Switcher */}
+            {audioTracks.length > 1 && (
+              <button
+                class={`vp-btn ${isSettingsOpen && settingsTab === 'audio' ? 'active' : audioMode === 'stream' ? 'active' : ''}`}
+                onClick={() => {
+                  if (isSettingsOpen && settingsTab === 'audio') {
+                    setIsSettingsOpen(false);
+                  } else {
+                    setSettingsTab('audio');
+                    setIsSettingsOpen(true);
+                  }
+                }}
+                title={`Audio Track: ${activeAudioTrack?.label || 'Default'} (A)`}
+              >
+                <AudioTrackIcon size={20} />
+              </button>
+            )}
 
             {/* Subtitles */}
             <button

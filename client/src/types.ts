@@ -1,4 +1,4 @@
-import { FileItem, BrowseResult } from '../../shared/types';
+import { FileItem, BrowseResult, AudioTrackInfo, MediaTracksResponse } from '../../shared/types';
 
 export type FileCategory =
   | 'all'
@@ -28,4 +28,4 @@ export interface PreviewState {
   loadingText?: boolean;
 }
 
-export type { FileItem, BrowseResult };
+export type { FileItem, BrowseResult, AudioTrackInfo, MediaTracksResponse };

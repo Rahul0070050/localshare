@@ -81,6 +81,25 @@ export interface BrowseResult {
   parentPath?: string;
 }
 
+export interface AudioTrackInfo {
+  audioIndex: number;
+  streamIndex: number;
+  label: string;
+  language?: string;
+  title?: string;
+  codec: string;
+  channels: number;
+  channelLayout?: string;
+  isDefault: boolean;
+  browserCompatible: boolean;
+}
+
+export interface MediaTracksResponse {
+  available: boolean;
+  tracks: AudioTrackInfo[];
+  error?: string;
+}
+
 export interface LocalShareAPI {
   // Server controls
   getServerStatus: () => Promise<ServerStatus>;

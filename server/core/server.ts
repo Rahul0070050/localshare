@@ -7,6 +7,7 @@ import { SharedFolder, ServerSettings, BrowseResult, FileItem } from '../../shar
 import { resolveSafePath, getFileCategory, getSafeContentDisposition } from './security';
 import { VisitorTracker } from './tracker';
 import { getClientApp } from './client-provider';
+import { probeAudioTracks, streamAudioTrack } from './media';
 
 export class LocalSharingServer {
   private server: http.Server | null = null;
@@ -183,6 +184,18 @@ export class LocalSharingServer {
     // Route: Preview File GET /api/preview
     if (pathname === '/api/preview') {
       this.handleFileTransfer(parsedUrl, req, res, true);
+      return;
+    }
+
+    // Route: List Audio Tracks GET /api/media/tracks
+    if (pathname === '/api/media/tracks') {
+      this.handleMediaTracks(parsedUrl, res);
+      return;
+    }
+
+    // Route: Stream Specific Audio Track GET /api/media/audio
+    if (pathname === '/api/media/audio') {
+      this.handleMediaAudio(parsedUrl, req, res);
       return;
     }
 
@@ -475,5 +488,87 @@ export class LocalSharingServer {
         }
       });
     }
+  }
+
+  private async resolveRequestedFile(
+    parsedUrl: URL,
+    res: http.ServerResponse
+  ): Promise<string | null> {
+    const folderId = parsedUrl.searchParams.get('folder');
+    const relativePath = parsedUrl.searchParams.get('path');
+
+    if (!folderId || !relativePath) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Missing folder or path parameter' }));
+      return null;
+    }
+
+    const enabledFolders = this.getFolders().filter((f) => f.enabled);
+    const targetFolder = enabledFolders.find((f) => f.id === folderId);
+    if (!targetFolder) {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Folder not found or disabled' }));
+      return null;
+    }
+
+    const safeResult = await resolveSafePath(targetFolder.originalPath, relativePath);
+    if (!safeResult) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Access denied or invalid path' }));
+      return null;
+    }
+
+    if (safeResult.stat.isDirectory()) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Requested item is a directory' }));
+      return null;
+    }
+
+    return safeResult.safePath;
+  }
+
+  private async handleMediaTracks(parsedUrl: URL, res: http.ServerResponse): Promise<void> {
+    const safePath = await this.resolveRequestedFile(parsedUrl, res);
+    if (!safePath) return;
+
+    const result = await probeAudioTracks(safePath);
+    res.writeHead(200, {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-cache',
+    });
+    res.end(JSON.stringify(result));
+  }
+
+  private async handleMediaAudio(
+    parsedUrl: URL,
+    req: http.IncomingMessage,
+    res: http.ServerResponse
+  ): Promise<void> {
+    const safePath = await this.resolveRequestedFile(parsedUrl, res);
+    if (!safePath) return;
+
+    if (req.method?.toUpperCase() === 'HEAD') {
+      res.writeHead(200, {
+        'Content-Type': 'audio/mpeg',
+        'Cache-Control': 'no-store, no-cache, must-revalidate',
+      });
+      res.end();
+      return;
+    }
+
+    const trackParam = parsedUrl.searchParams.get('track') || '0';
+    const startParam = parsedUrl.searchParams.get('start') || '0';
+
+    const trackIndex = parseInt(trackParam, 10);
+    const startSeconds = parseFloat(startParam);
+
+    if (isNaN(trackIndex) || trackIndex < 0) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Invalid track index' }));
+      return;
+    }
+
+    const clampedStart = Number.isFinite(startSeconds) && startSeconds > 0 ? startSeconds : 0;
+    streamAudioTrack(safePath, trackIndex, clampedStart, req, res);
   }
 }
